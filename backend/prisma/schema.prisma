@@ -1,0 +1,170 @@
+// Prisma schema for Tutor Marketplace
+// Defines core entities: User, TutorProfile, Subject, Review, Lead, Credit
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// ─── Users ────────────────────────────────────────────────────────────────────
+// Shared user table for both students and tutors.
+// Role determines access scope.
+
+// UserRole values: STUDENT, TUTOR, ADMIN (stored as String for SQLite)
+
+model User {
+  id        String   @id @default(uuid())
+  email     String   @unique
+  password  String   // hashed
+  name      String
+  role      String   @default("STUDENT")
+  avatarUrl String?
+  phone     String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  tutorProfile TutorProfile?
+  leads        Lead[]        @relation("StudentLeads")
+  credits      CreditWallet?
+
+  @@index([email])
+  @@index([role])
+}
+
+// ─── Tutor Profile ────────────────────────────────────────────────────────────
+// Extended profile for users with TUTOR role.
+// Contains all marketplace-visible tutor information.
+
+// TeachingMode values: ONLINE, OFFLINE, BOTH (stored as String for SQLite)
+
+model TutorProfile {
+  id             String   @id @default(uuid())
+  userId         String   @unique
+  user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  headline       String   // Short professional tagline
+  bio            String   // Detailed description
+  experience     Int      // Years of experience
+  hourlyRate     Float    // Rate in USD
+  city           String   // City name for location filtering
+  state          String?
+  country        String   @default("India")
+  teachingMode   String   @default("BOTH")
+  isVerified     Boolean      @default(false)
+  isActive       Boolean      @default(true)
+  avgRating      Float        @default(0)
+  totalReviews   Int          @default(0)
+  totalStudents  Int          @default(0)
+  responseTime   String?      // e.g. "within 2 hours"
+
+  subjects       TutorSubject[]
+  reviews        Review[]
+  leads          Lead[]       @relation("TutorLeads")
+  availability   Availability[]
+
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  // Composite index for common filter queries
+  @@index([city])
+  @@index([teachingMode])
+  @@index([hourlyRate])
+  @@index([avgRating])
+  @@index([isActive])
+  @@index([city, teachingMode, hourlyRate])
+}
+
+// ─── Subjects ─────────────────────────────────────────────────────────────────
+// Master subject list. Slug is used for SEO-friendly URLs.
+
+model Subject {
+  id    String @id @default(uuid())
+  name  String @unique
+  slug  String @unique // URL-friendly: "mathematics" → /tutors/math
+  icon  String? // Optional icon class or URL
+
+  tutors TutorSubject[]
+
+  @@index([slug])
+}
+
+// Many-to-many pivot between tutors and subjects
+model TutorSubject {
+  id        String       @id @default(uuid())
+  tutorId   String
+  subjectId String
+  tutor     TutorProfile @relation(fields: [tutorId], references: [id], onDelete: Cascade)
+  subject   Subject      @relation(fields: [subjectId], references: [id], onDelete: Cascade)
+
+  @@unique([tutorId, subjectId])
+  @@index([subjectId])
+}
+
+// ─── Reviews ──────────────────────────────────────────────────────────────────
+
+model Review {
+  id        String       @id @default(uuid())
+  tutorId   String
+  tutor     TutorProfile @relation(fields: [tutorId], references: [id], onDelete: Cascade)
+  author    String       // Reviewer name (can be anonymized)
+  rating    Int          // 1-5
+  comment   String?
+  createdAt DateTime     @default(now())
+
+  @@index([tutorId])
+  @@index([rating])
+}
+
+// ─── Availability ─────────────────────────────────────────────────────────────
+
+// DayOfWeek values: MONDAY, TUESDAY, WEDNESDAY, THURSDAY, FRIDAY, SATURDAY, SUNDAY
+
+model Availability {
+  id        String       @id @default(uuid())
+  tutorId   String
+  tutor     TutorProfile @relation(fields: [tutorId], references: [id], onDelete: Cascade)
+  day       String       // DayOfWeek stored as String for SQLite
+  startTime String       // "09:00"
+  endTime   String       // "17:00"
+
+  @@unique([tutorId, day])
+}
+
+// ─── Leads ────────────────────────────────────────────────────────────────────
+// When a student contacts a tutor, a lead record is created.
+// This is gated by the credit system.
+
+// LeadStatus values: PENDING, UNLOCKED, CONTACTED, CLOSED
+
+model Lead {
+  id         String   @id @default(uuid())
+  studentId  String
+  student    User     @relation("StudentLeads", fields: [studentId], references: [id])
+  tutorId    String
+  tutor      TutorProfile @relation("TutorLeads", fields: [tutorId], references: [id])
+  message    String?
+  status     String   @default("PENDING")
+  creditsUsed Int       @default(1)
+  createdAt  DateTime   @default(now())
+  updatedAt  DateTime   @updatedAt
+
+  @@index([studentId])
+  @@index([tutorId])
+  @@index([status])
+}
+
+// ─── Credit Wallet ────────────────────────────────────────────────────────────
+// Placeholder credit system. Each student gets credits to unlock tutor contacts.
+
+model CreditWallet {
+  id        String   @id @default(uuid())
+  userId    String   @unique
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  balance   Int      @default(5) // New users start with 5 free credits
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
